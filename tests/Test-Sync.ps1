@@ -115,6 +115,12 @@ try {
         if([IO.File]::ReadAllText($saved) -cne '{}'){throw 'Saved profile modified'}
     }
     Write-Host 'Pass  no saved credentials modified'
+    $testVisibility=$type.GetMethod('WantsWidget',[Reflection.BindingFlags]'Static,NonPublic')
+    Confirm-Condition ($testVisibility.Invoke($null,@($false,$true,$false,$false))) 'background widget appears'
+    Confirm-Condition (-not $testVisibility.Invoke($null,@($false,$true,$true,$false))) 'widget hides on return'
+    Confirm-Condition (-not $testVisibility.Invoke($null,@($false,$true,$false,$true))) 'dialog does not trigger the widget'
+    Confirm-Condition (-not $testVisibility.Invoke($null,@($false,$false,$false,$false))) 'minimize-only preference'
+    Confirm-Condition ($testVisibility.Invoke($null,@($true,$false,$false,$false))) 'minimizing always shows the widget'
 } finally {
     $env:CODEX_HOME=$oldCodex
     $env:PAPER_CODEX_SWITCH_HOME=$oldPaper

@@ -109,7 +109,8 @@ namespace Paper {
             Content=all;
             compact=Width<1020;
             Draw();
-            Loaded+=async (s,e)=>{initialized=true;await Refresh(false);clock.Start();};
+            SetupWidget();
+            Loaded+=async (s,e)=>{initialized=true;await Refresh(false);UpdateWidgetVisibility();clock.Start();};
             SizeChanged+=(s,e)=>{ if(compact!=(ActualWidth<1020)){compact=ActualWidth<1020;DrawNav();} };
             StateChanged+=(s,e)=>{
                 UpdateWidgetVisibility();
@@ -127,7 +128,7 @@ namespace Paper {
                 if(closing) return;
                 if(mutating){e.Cancel=true;Notice("Please wait for this action to finish before closing.",true);return;}
                 if(watching && !Dialog("Stop monitoring?","Closing the manager stops automatic checks. Minimize it to keep monitoring.","Stop and close")) {e.Cancel=true;return;}
-                closing=true;clock.Stop();watching=false;
+                closing=true;clock.Stop();focusDelay.Stop();watching=false;
                 if(widget!=null)widget.Close();
             };
         }

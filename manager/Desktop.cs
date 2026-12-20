@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
+using System.Windows.Threading;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -46,22 +48,61 @@ namespace Paper {
         DateTime nextWidgetCheck=DateTime.MaxValue;
         WindowState restoreTo=WindowState.Normal;
         bool polling;
+        static readonly string WidgetPreference=Path.Combine(Switcher.Home,"widget.preference");
+        bool floatInBackground=ReadWidgetPreference();
+        readonly DispatcherTimer focusDelay=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(320)};
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        static bool ReadWidgetPreference(){
+            try{return !File.Exists(WidgetPreference) || File.ReadAllText(WidgetPreference).Trim()!="minimized";}
+            catch(Exception){return true;}
+        }
+        void SetWidgetPreference(bool background){
+            floatInBackground=background;
+            UpdateWidgetVisibility();
+            try{
+                File.WriteAllText(WidgetPreference,background?"background":"minimized");
+                Notice(background?"Widget visible when ZENARA is in the background.":"Widget visible only when minimized.");
+            } catch(Exception){Notice("Widget preference changed for this session only.",true);}
+        }
+        internal static bool WantsWidget(bool minimized,bool background,bool active,bool dialog){
+            return minimized || (background && !active && !dialog);
+        }
+        bool OwnDialogInFront(){
+            if(!IsEnabled)return true;
+            var foreground=GetForegroundWindow();
+            if(foreground==IntPtr.Zero)return false;
+            if(widget!=null && widget.IsVisible && foreground==new WindowInteropHelper(widget).Handle)return false;
+            uint pid;
+            GetWindowThreadProcessId(foreground,out pid);
+            using(var self=Process.GetCurrentProcess())return pid==self.Id;
+        }
+        void SetupWidget(){
+            focusDelay.Tick+=(s,e)=>{focusDelay.Stop();UpdateWidgetVisibility();};
+            Activated+=(s,e)=>{focusDelay.Stop();UpdateWidgetVisibility();};
+            Deactivated+=(s,e)=>{
+                if(closing)return;
+                focusDelay.Stop();focusDelay.Start();
+            };
+        }
         void UpdateWidgetVisibility() {
             if(closing)return;
-            if(WindowState!=WindowState.Minimized) {
-                restoreTo=WindowState;
-                if(widget!=null)widget.Hide();
+            bool minimized=WindowState==WindowState.Minimized;
+            if(!minimized)restoreTo=WindowState;
+            bool ownDialog=!minimized && !IsActive && floatInBackground && OwnDialogInFront();
+            if(!WantsWidget(minimized,floatInBackground,IsActive,ownDialog)) {
+                if(widget!=null && widget.IsVisible)widget.Hide();
                 return;
             }
+            if(widget!=null && widget.IsVisible)return;
             if(widget==null)widget=new UsageWidget(RestoreManager);
             widget.PlaceAndShow();
             widget.Display(Current,false);
-            nextWidgetCheck=DateTime.Now;
-            if(initialized && !busy)CheckWidget();
+            if(nextWidgetCheck==DateTime.MaxValue)nextWidgetCheck=DateTime.Now;
+            if(initialized && !busy && DateTime.Now>=nextWidgetCheck)CheckWidget();
         }
         void RestoreManager() {
             if(closing)return;
-            WindowState=restoreTo;
+            if(WindowState==WindowState.Minimized)WindowState=restoreTo;
             Activate();
             SetForegroundWindow(new WindowInteropHelper(this).Handle);
         }

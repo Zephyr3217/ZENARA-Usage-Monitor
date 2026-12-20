@@ -5,6 +5,7 @@
 *.ico
 *.pending
 *.position
+*.preference
 *.log
 *.tmp
 *.bak*

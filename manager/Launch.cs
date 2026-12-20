@@ -125,7 +125,10 @@ namespace Paper {
             var credit=CardOf(Row("About ZENARA Usage Monitor",
                 "Thanks to Cazorlas for Paper Codex Switcher, the open-source project behind this manager. Released under the MIT License.",
                 ButtonFor("View on GitHub",OpenCredits,"\uE8A7")));
-            Page(V(Aligned?null:AlignmentCard(),credit,tools,paper),ButtonFor("Run checks",Reload,"\uE9D9"));
+            var floating=CardOf(Txt("Floating widget",15,Main,true),
+                Gap(Check("Show when another app is in front",floatInBackground,SetWidgetPreference),0,6),
+                Note("The widget always appears when minimized. Switch this off to keep your profile name hidden while working in other apps."));
+            Page(V(floating,Aligned?null:AlignmentCard(),credit,tools,paper),ButtonFor("Run checks",Reload,"\uE9D9"));
         }
         void OpenCredits(){
             try { Process.Start(new ProcessStartInfo("https://github.com/Cazorlas/Paper.Codex-switcher") {UseShellExecute=true}); }

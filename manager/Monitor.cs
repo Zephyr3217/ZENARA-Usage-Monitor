@@ -22,11 +22,12 @@ namespace Paper {
                 if(countdown!=null)countdown.Text=now>=nextCheck?"Checking…":"Next check in "+Math.Ceiling((nextCheck-now).TotalSeconds)+"s";
                 if(!busy && !polling && now>=nextCheck)RunCheck(false);
             }
-            if(WindowState==WindowState.Minimized) {
-                if(!busy && now>=nextWidgetCheck)CheckWidget();
-                return;
-            }
-            if(live && !busy && now>=nextUsage && (page==Accounts||page==Usage)){
+            if(!focusDelay.IsEnabled && !IsActive && (widget==null || !widget.IsVisible) && floatInBackground)
+                UpdateWidgetVisibility();
+            bool floated=widget!=null && widget.IsVisible;
+            if(floated && !busy && now>=nextWidgetCheck)CheckWidget();
+            if(WindowState==WindowState.Minimized)return;
+            if(live && !busy && !polling && now>=nextUsage && (page==Accounts||page==Usage)){
                 nextUsage=now.AddMinutes(1);
                 Reload();
             }
