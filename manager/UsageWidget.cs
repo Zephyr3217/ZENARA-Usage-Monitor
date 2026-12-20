@@ -16,7 +16,11 @@ namespace Paper {
     public partial class Manager {
         // A separate, unowned window stays visible when Windows minimizes the manager.
         sealed class UsageWidget : Window {
-            const int PixelsWide=337,PixelsHigh=155,Inset=12;
+            const int PixelsWide=337,PixelsHigh=155,Inset=12,DialSize=64;
+            readonly DispatcherTimer idle=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(1500) };
+            readonly UsageDial dial=new UsageDial {Visibility=Visibility.Collapsed};
+            bool shrinkWhenIdle=true,collapsed;
+            Drawing.Point dialOffset;
             static readonly string positionFile=Path.Combine(Switcher.Home,"widget.position");
             static readonly IntPtr TopmostWindow=new IntPtr(-1);
             [DllImport("user32.dll")] static extern uint GetMessagePos();
@@ -70,18 +74,65 @@ namespace Paper {
                     UsageLine("5h",fiveBar,fiveValue),UsageLine("Week",weekBar,weekValue));
                 frame.Child=stats;frame.BorderThickness=new Thickness(2);
                 glow.Opacity=0;glow.IsHitTestVisible=false;glow.BorderThickness=new Thickness(4);
-                canvas.Children.Add(frame);canvas.Children.Add(glow);
+                canvas.Children.Add(frame);canvas.Children.Add(dial);canvas.Children.Add(glow);
                 Content=new Viewbox {Child=canvas,Stretch=Stretch.Fill};
-                ToolTipService.SetInitialShowDelay(this,650);
+                ToolTipService.SetInitialShowDelay(this,2000);
+                idle.Tick+=(s,e)=>{
+                    idle.Stop();
+                    if(IsVisible && shrinkWhenIdle && !IsMouseOver && !pressed && !IsMouseCaptured)SetCollapsed(true);
+                };
+                MouseEnter+=(s,e)=>Reveal();
+                MouseLeave+=(s,e)=>ScheduleIdle();
                 SourceInitialized+=(s,e)=>{handle=new WindowInteropHelper(this).Handle;Fit();};
                 DpiChanged+=(s,e)=>Dispatcher.BeginInvoke(new Action(()=>{if(IsVisible){Fit();Constrain(false);}}));
                 MouseLeftButtonDown+=BeginPointer;
                 MouseMove+=MovePointer;
                 MouseLeftButtonUp+=EndPointer;
-                LostMouseCapture+=(s,e)=>{pressed=false;Cursor=Cursors.Hand;};
+                LostMouseCapture+=(s,e)=>{pressed=false;Cursor=Cursors.Hand;ScheduleIdle();};
                 MouseRightButtonUp+=(s,e)=>{if(!pressed){PlaceDefault();SavePosition();}e.Handled=true;};
                 KeyDown+=(s,e)=>{if(e.Key==Key.Enter||e.Key==Key.Space)restore();};
-                IsVisibleChanged+=(s,e)=>{if(!IsVisible){glow.BeginAnimation(OpacityProperty,null);if(IsMouseCaptured)ReleaseMouseCapture();}};
+                IsVisibleChanged+=(s,e)=>{
+                    if(IsVisible)ScheduleIdle();
+                    else {
+                        idle.Stop();
+                        glow.BeginAnimation(OpacityProperty,null);
+                        if(IsMouseCaptured)ReleaseMouseCapture();
+                    }
+                };
+            }
+            public void SetShrinkWhenIdle(bool enabled){
+                shrinkWhenIdle=enabled;
+                if(!enabled)Reveal();
+                else ScheduleIdle();
+            }
+            void Reveal(){
+                idle.Stop();
+                if(!pressed)SetCollapsed(false);
+            }
+            void ScheduleIdle(){
+                idle.Stop();
+                if(IsVisible && shrinkWhenIdle && !collapsed && !pressed && !IsMouseOver)idle.Start();
+            }
+            void SetCollapsed(bool small){
+                if(collapsed==small)return;
+                NativeRect r;
+                bool placed=GetPanelRect(out r);
+                collapsed=small;
+                canvas.Width=small?DialSize:PixelsWide;
+                canvas.Height=small?DialSize:PixelsHigh;
+                frame.Visibility=small?Visibility.Collapsed:Visibility.Visible;
+                dial.Visibility=small?Visibility.Visible:Visibility.Collapsed;
+                glow.CornerRadius=new CornerRadius(small?DialSize/2:18);
+                glow.BorderThickness=new Thickness(small?2:4);
+                if(placed){
+                    Place(r.L,r.T);
+                    Fit();
+                }
+                if(IsVisible && SystemParameters.ClientAreaAnimation){
+                    canvas.BeginAnimation(OpacityProperty,new DoubleAnimation(0.68,1,TimeSpan.FromMilliseconds(130)){
+                        FillBehavior=FillBehavior.Stop
+                    });
+                }
             }
             static FrameworkElement UsageLine(string label,Border bar,TextBlock value){
                 var g=Cols(63,-1,70);
@@ -92,10 +143,16 @@ namespace Paper {
                 bar.Height=10;bar.VerticalAlignment=VerticalAlignment.Center;
                 return Gap(g,18,0,18);
             }
-            static void FillBar(Border bar,TextBlock label,Limit window,bool stale){
-                bool missing=window==null || window.Used<0 || window.Past;
-                double remaining=missing ? 0 : Math.Min(100,Math.Max(0,100-window.Used));
-                string color=missing||stale?Sub:remaining<=5 ? "#FF887E" : remaining<=20 ? Gold : Green;
+            static double Remaining(Limit limit){
+                return limit==null || limit.Used<0 || limit.Past ? -1 : Math.Max(0,100-limit.Used);
+            }
+            static string MeterColor(double remaining,bool stale,string normal){
+                return stale || remaining<0 ? Sub : remaining<=5 ? "#FF887E" : remaining<=20 ? Gold : normal;
+            }
+            static void FillBar(Border bar,TextBlock label,double left,bool stale){
+                bool missing=left<0;
+                double remaining=Math.Max(0,left);
+                string color=MeterColor(left,stale,Green);
                 var g=Cols(-remaining,-(100-remaining));
                 if(remaining>0)Cell(g,Box(null,color,5),0);
                 label.Text=missing ? "—":remaining.ToString("0.#")+"%";
@@ -110,11 +167,14 @@ namespace Paper {
                 alias.Text=p==null?"No active account":p.Alias;
                 caption.Text=stale?"Offline":p!=null && p.NeedsLogin?"Sign-in":valid?"Remaining":"No data";
                 caption.Foreground=B(stale||!valid?Gold:Sub);
-                FillBar(fiveBar,fiveValue,five,stale);
-                FillBar(weekBar,weekValue,week,stale);
+                double fiveLeft=Remaining(five),weekLeft=Remaining(week);
+                FillBar(fiveBar,fiveValue,fiveLeft,stale);
+                FillBar(weekBar,weekValue,weekLeft,stale);
+                dial.SetReadings(fiveLeft,weekLeft,stale);
                 bool a=Low(five),b=Low(week);
                 frame.BorderBrush=B(!stale && (a||b)?"#B65C57":"#4A5869");
-                if(!stale && valid){
+                if(stale || !valid)glow.BeginAnimation(OpacityProperty,null);
+                else {
                     bool changed=p.Alias!=previousAlias;
                     bool warn=(a && (changed || !lowFive || previousFive!=five.Reset)) ||
                               (b && (changed || !lowWeek || previousWeek!=week.Reset));
@@ -136,16 +196,63 @@ namespace Paper {
                 ToolTip=new ToolTip{Content=Note(tip,Main,13),Background=B(Card),BorderBrush=B(Line),Padding=new Thickness(11),MaxWidth=370};
             }
             static string TimeLabel(Limit limit){
-                return limit.Reset==DateTime.MinValue ? "No reset time":limit.Past?"Reset due":"Resets "+limit.Reset.ToString("ddd h:mm tt");
+                return limit==null || limit.Reset==DateTime.MinValue ? "No reset time":limit.Past?"Reset due":"Resets "+limit.Reset.ToString("ddd h:mm tt");
+            }
+
+            // Draw the two remaining allowances clockwise, outside to inside.
+            sealed class UsageDial : FrameworkElement {
+                static readonly Point center=new Point(32,32);
+                static readonly Geometry mark=Geometry.Parse("M23,22 L43,22 41,27 29,37 43,37 41,42 21,42 23,37 35,27 21,27 Z");
+                static readonly Geometry facets=Geometry.Parse("M23,22 L43,22 35,27 21,27 Z M21,42 L29,37 43,37 41,42 Z");
+                double five=-1,week=-1;
+                bool stale;
+                public void SetReadings(double fiveLeft,double weekLeft,bool offline){
+                    five=fiveLeft;week=weekLeft;stale=offline;
+                    InvalidateVisual();
+                }
+                protected override void OnRender(DrawingContext dc){
+                    dc.DrawEllipse(B("#101B29"),new Pen(B("#566D84"),1),center,31.5,31.5);
+                    Ring(dc,26.5,4.5,five,"#65CDFF");
+                    Ring(dc,19.5,3.5,week,"#60EBB6");
+                    bool muted=stale || (five<0 && week<0);
+                    dc.DrawGeometry(B(muted?"#738395":"#49B4FF"),null,mark);
+                    dc.DrawGeometry(B(muted?Sub:"#9AF5F8"),null,facets);
+                }
+                void Ring(DrawingContext dc,double radius,double width,double remaining,string color){
+                    var track=new Pen(B(!stale && remaining>=0 && remaining<=5?"#853F46":"#344559"),width);
+                    if(remaining<0)track.DashStyle=DashStyles.Dot;
+                    dc.DrawEllipse(null,track,center,radius,radius);
+                    if(remaining<0)return;
+                    var ink=B(MeterColor(remaining,stale,color));
+                    var pen=new Pen(ink,width) {StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+                    if(remaining>=100){
+                        dc.DrawEllipse(null,pen,center,radius,radius);
+                        return;
+                    }
+                    var start=new Point(center.X,center.Y-radius);
+                    if(remaining==0){
+                        dc.DrawEllipse(ink,null,start,width/2,width/2);
+                        return;
+                    }
+                    double angle=remaining*Math.PI/50;
+                    var end=new Point(center.X+radius*Math.Sin(angle),center.Y-radius*Math.Cos(angle));
+                    var arc=new StreamGeometry();
+                    using(var path=arc.Open()){
+                        path.BeginFigure(start,false,false);
+                        path.ArcTo(end,new Size(radius,radius),0,remaining>50,SweepDirection.Clockwise,true,false);
+                    }
+                    dc.DrawGeometry(null,pen,arc);
+                }
             }
 
             // Coordinates are physical screen pixels so the sample size also holds at 175% scaling.
             void Fit(){
                 uint dpi=GetDpiForWindow(handle);
                 if(dpi==0)dpi=96;
-                Width=PixelsWide*96.0/dpi;Height=PixelsHigh*96.0/dpi;
+                Width=canvas.Width*96.0/dpi;Height=canvas.Height*96.0/dpi;
             }
             public void PlaceAndShow(){
+                SetCollapsed(false);
                 if(handle==IntPtr.Zero)new WindowInteropHelper(this).EnsureHandle();
                 int x,y;
                 if(LoadPosition(out x,out y))Place(x,y);else PlaceDefault();
@@ -161,11 +268,30 @@ namespace Paper {
                 var area=Forms.Screen.FromPoint(center).WorkingArea;
                 x=Math.Max(area.Left,Math.Min(x,area.Right-PixelsWide));
                 y=Math.Max(area.Top,Math.Min(y,area.Bottom-PixelsHigh));
-                SetWindowPos(handle,TopmostWindow,x,y,PixelsWide,PixelsHigh,0x0010);
+                // Keep the badge inside the original panel and near the same screen edge.
+                // Resize the native window, so transparent space cannot intercept clicks.
+                dialOffset=collapsed ? new Drawing.Point(
+                    Offset(x-area.Left,area.Width,PixelsWide),
+                    Offset(y-area.Top,area.Height,PixelsHigh)) : Drawing.Point.Empty;
+                SetWindowPos(handle,TopmostWindow,x+dialOffset.X,y+dialOffset.Y,
+                    (int)canvas.Width,(int)canvas.Height,0x0010);
+            }
+            static int Offset(int fromEdge,int available,int size){
+                int travel=available-size;
+                if(travel<=0)return 0;
+                return (int)Math.Round((size-DialSize)*Math.Min(1,Math.Max(0,fromEdge/(double)travel)));
+            }
+            // Always save and drag in full-panel coordinates, including after a DPI change.
+            bool GetPanelRect(out NativeRect r){
+                r=new NativeRect();
+                if(handle==IntPtr.Zero || !GetWindowRect(handle,out r))return false;
+                r.L-=dialOffset.X;r.T-=dialOffset.Y;
+                r.R=r.L+PixelsWide;r.B=r.T+PixelsHigh;
+                return true;
             }
             void Constrain(bool persist){
                 NativeRect r;
-                if(!GetWindowRect(handle,out r))return;
+                if(!GetPanelRect(out r))return;
                 Place(r.L,r.T);
                 if(persist)SavePosition();
             }
@@ -181,12 +307,13 @@ namespace Paper {
             }
             void SavePosition(){
                 NativeRect r;
-                if(!GetWindowRect(handle,out r))return;
+                if(!GetPanelRect(out r))return;
                 try {File.WriteAllText(positionFile,r.L+","+r.T);} catch(Exception){}
             }
             void BeginPointer(object sender,MouseButtonEventArgs e){
+                Reveal();
                 NativeRect r;
-                if(!GetWindowRect(handle,out r))return;
+                if(!GetPanelRect(out r))return;
                 start=PointerPosition();
                 origin=new Drawing.Point(r.L,r.T);dragging=false;pressed=CaptureMouse();e.Handled=true;
             }

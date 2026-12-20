@@ -1,6 +1,6 @@
 # Run with Windows PowerShell 5.1 in STA mode after building manager/build.ps1.
 # This creates fake workspaces, never starts Paper and never uses the operator's data.
-param([switch]$RenderExamples)
+param([switch]$RenderExamples,[switch]$RenderDial,[switch]$CheckWidgetWindow)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('zenara-test-' + [guid]::NewGuid().ToString('N'))
@@ -78,13 +78,99 @@ try {
     Confirm-Condition ((Get-ManagerValue paperAlias) -eq 'Atlas' -and [IO.File]::ReadAllText($current) -ceq 'Atlas') 'same email across workspaces and multiple members of one workspace'
     Confirm-Condition ([IO.File]::ReadAllText($auth) -ceq $original) 'live sign-in unchanged'
     Confirm-Condition ((Invoke-ManagerMethod AutoArguments @($true)) -contains '--dry-run') 'preview requests dry run'
+    $widgetType=$asm.GetType('Paper.Manager+UsageWidget')
+    $widget=[Activator]::CreateInstance($widgetType,(,[Action]{}))
+    function Get-WidgetField($name) {return ,$widgetType.GetField($name,$guard).GetValue($widget)}
+    $sample=$type.GetProperty('Current',$guard).GetValue($manager,$null)
+    $widget.Display($sample,$false)
+    $canvas=Get-WidgetField canvas
+    $dial=Get-WidgetField dial
+    $idle=Get-WidgetField idle
+    $collapse=$widgetType.GetMethod('SetCollapsed',$guard)
     if($RenderExamples){
         (Get-ManagerValue status).Text='6 saved accounts'
         Save-Example $manager.Content 1160 762 'accounts.png'
-        $widgetType=$asm.GetType('Paper.Manager+UsageWidget')
-        $widget=[Activator]::CreateInstance($widgetType,(,[Action]{}))
-        $widget.Display($type.GetProperty('Current',$guard).GetValue($manager,$null),$false)
-        Save-Example ($widgetType.GetField('canvas',$guard).GetValue($widget)) 337 155 'widget.png'
+        Save-Example $canvas 337 155 'widget.png'
+    }
+    Confirm-Condition ($idle.Interval.TotalMilliseconds -eq 1500) 'idle grace period is 1.5 seconds'
+    $collapse.Invoke($widget,@($true))
+    Confirm-Condition ($canvas.Width -eq 64 -and $canvas.Height -eq 64 -and
+        $dial.Visibility -eq 'Visible' -and (Get-WidgetField frame).Visibility -eq 'Collapsed') 'compact face hides the alias and bars'
+    Confirm-Condition ($dial.GetType().GetField('five',$guard).GetValue($dial) -eq 59 -and
+        $dial.GetType().GetField('week',$guard).GetValue($dial) -eq 74) 'both rings show remaining allowances'
+    if($RenderDial -or $RenderExamples) {Save-Example $canvas 64 64 'dial.png'}
+    $widget.Display($null,$false)
+    Confirm-Condition ((Get-WidgetField collapsed) -and $dial.GetType().GetField('five',$guard).GetValue($dial) -eq -1) 'unknown usage stays distinct from zero without expanding'
+    $sample.Five.Used=95
+    $widget.Display($sample,$false)
+    $glow=Get-WidgetField glow
+    Confirm-Condition ((Get-WidgetField collapsed) -and $glow.HasAnimatedProperties -and
+        $glow.CornerRadius.TopLeft -eq 32 -and $dial.GetType().GetField('five',$guard).GetValue($dial) -eq 5) '5% warning pulses on the ring without opening the panel'
+    $widget.Display($sample,$true)
+    Confirm-Condition (-not $glow.HasAnimatedProperties -and $dial.GetType().GetField('stale',$guard).GetValue($dial)) 'offline readings stop the warning'
+    $sample.Five.Used=41
+    $widget.Display($sample,$false)
+    $widget.SetShrinkWhenIdle($false)
+    Confirm-Condition ($canvas.Width -eq 337 -and $canvas.Height -eq 155 -and
+        $dial.Visibility -eq 'Collapsed' -and (Get-WidgetField frame).Visibility -eq 'Visible') 'opting out restores the original panel'
+    $widget.SetShrinkWhenIdle($true)
+    $offset=$widgetType.GetMethod('Offset',[Reflection.BindingFlags]'Static,NonPublic')
+    Confirm-Condition ($offset.Invoke($null,@(0,1920,337)) -eq 0 -and
+        $offset.Invoke($null,@(1583,1920,337)) -eq 273 -and
+        $offset.Invoke($null,@(925,1080,155)) -eq 91) 'dial stays inside the panel at screen edges'
+    if($CheckWidgetWindow) {
+        # Run the WPF dispatcher on an invisible test window with fictional readings.
+        # No system input is sent and no user preference or position is written.
+        function Wait-Widget([int]$milliseconds) {
+            $frame=[Windows.Threading.DispatcherFrame]::new()
+            $delay=[Windows.Threading.DispatcherTimer]::new()
+            $delay.Interval=[TimeSpan]::FromMilliseconds($milliseconds)
+            $delay.add_Tick({$delay.Stop();$frame.Continue=$false})
+            $delay.Start()
+            [Windows.Threading.Dispatcher]::PushFrame($frame)
+        }
+        function Get-WidgetBounds {
+            $rectArgs=[object[]]@((Get-WidgetField handle),$null)
+            $native=$widgetType.GetMethod('GetWindowRect',[Reflection.BindingFlags]'Static,NonPublic')
+            if(-not $native.Invoke($null,$rectArgs)){throw 'No test window bounds'}
+            return $rectArgs[1]
+        }
+        function Send-WidgetEvent($routedEvent) {
+            $eventArgs=[Windows.Input.MouseEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0)
+            $eventArgs.RoutedEvent=$routedEvent
+            $widget.RaiseEvent($eventArgs)
+        }
+        $widget.Opacity=0
+        $widget.IsHitTestVisible=$false
+        try {
+            $widget.PlaceAndShow()
+            Wait-Widget 250
+            $full=Get-WidgetBounds
+            Confirm-Condition ($idle.IsEnabled -and $full.R-$full.L -eq 337 -and $full.B-$full.T -eq 155) 'visible widget starts full-sized'
+            Wait-Widget 1450
+            $small=Get-WidgetBounds
+            Confirm-Condition ((Get-WidgetField collapsed) -and $small.R-$small.L -eq 64 -and $small.B-$small.T -eq 64 -and
+                $small.R -le $full.R -and $small.L -ge $full.L -and $small.T -ge $full.T -and $small.B -le $full.B) 'idle timer reduces actual window bounds'
+            Send-WidgetEvent ([Windows.Input.Mouse]::MouseEnterEvent)
+            Wait-Widget 150
+            $again=Get-WidgetBounds
+            Confirm-Condition (-not $idle.IsEnabled -and $full.L -eq $again.L -and $full.T -eq $again.T -and
+                $full.R -eq $again.R -and $full.B -eq $again.B) 'pointer entry restores full panel in place'
+            Send-WidgetEvent ([Windows.Input.Mouse]::MouseLeaveEvent)
+            Wait-Widget 650
+            Send-WidgetEvent ([Windows.Input.Mouse]::MouseEnterEvent)
+            Wait-Widget 1050
+            Confirm-Condition (-not (Get-WidgetField collapsed) -and -not $idle.IsEnabled) 'returning early cancels the idle timer'
+            Send-WidgetEvent ([Windows.Input.Mouse]::MouseLeaveEvent)
+            Wait-Widget 1700
+            Confirm-Condition ((Get-WidgetField collapsed)) 'pointer exit triggers a new 1.5 second countdown'
+            $widget.SetShrinkWhenIdle($false)
+            Send-WidgetEvent ([Windows.Input.Mouse]::MouseLeaveEvent)
+            Confirm-Condition (-not (Get-WidgetField collapsed) -and -not $idle.IsEnabled) 'shrink disabled keeps the full view'
+            $widget.SetShrinkWhenIdle($true)
+            $widget.Hide()
+            Confirm-Condition (-not $idle.IsEnabled) 'hidden widget has no idle timer'
+        } finally {$widget.Close()}
     }
     $type.GetField('watching',$guard).SetValue($manager,$true)
     Write-DemoIdentity 'private-demo'

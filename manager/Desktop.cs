@@ -49,19 +49,29 @@ namespace Paper {
         WindowState restoreTo=WindowState.Normal;
         bool polling;
         static readonly string WidgetPreference=Path.Combine(Switcher.Home,"widget.preference");
-        bool floatInBackground=ReadWidgetPreference();
+        bool floatInBackground=ReadWidgetPreference("minimized");
+        bool shrinkWhenIdle=ReadWidgetPreference("full");
         readonly DispatcherTimer focusDelay=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(320)};
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-        static bool ReadWidgetPreference(){
-            try{return !File.Exists(WidgetPreference) || File.ReadAllText(WidgetPreference).Trim()!="minimized";}
+        static bool ReadWidgetPreference(string disabled){
+            try{return !File.Exists(WidgetPreference) || !File.ReadAllLines(WidgetPreference).Any(x=>x.Trim()==disabled);}
             catch(Exception){return true;}
         }
         void SetWidgetPreference(bool background){
             floatInBackground=background;
             UpdateWidgetVisibility();
+            SaveWidgetPreferences(background?"Widget visible when ZENARA is in the background.":"Widget visible only when minimized.");
+        }
+        void SetIdlePreference(bool shrink){
+            shrinkWhenIdle=shrink;
+            if(widget!=null)widget.SetShrinkWhenIdle(shrink);
+            SaveWidgetPreferences(shrink?"Widget shrinks after 1.5 seconds.":"Full usage bars stay visible.");
+        }
+        void SaveWidgetPreferences(string message){
             try{
-                File.WriteAllText(WidgetPreference,background?"background":"minimized");
-                Notice(background?"Widget visible when ZENARA is in the background.":"Widget visible only when minimized.");
+                string mode=floatInBackground?"background":"minimized";
+                File.WriteAllText(WidgetPreference,shrinkWhenIdle?mode:mode+Environment.NewLine+"full");
+                Notice(message);
             } catch(Exception){Notice("Widget preference changed for this session only.",true);}
         }
         internal static bool WantsWidget(bool minimized,bool background,bool active,bool dialog){
@@ -94,7 +104,10 @@ namespace Paper {
                 return;
             }
             if(widget!=null && widget.IsVisible)return;
-            if(widget==null)widget=new UsageWidget(RestoreManager);
+            if(widget==null){
+                widget=new UsageWidget(RestoreManager);
+                widget.SetShrinkWhenIdle(shrinkWhenIdle);
+            }
             widget.PlaceAndShow();
             widget.Display(Current,false);
             if(nextWidgetCheck==DateTime.MaxValue)nextWidgetCheck=DateTime.Now;

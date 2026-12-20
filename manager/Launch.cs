@@ -129,7 +129,9 @@ namespace Paper {
                 Gap(StartupToggle(),0,6),
                 Note("Start minimized with only the widget visible. Click it to open the manager. Auto switch stays off."),
                 Gap(Check("Show when another app is in front",floatInBackground,SetWidgetPreference),0,6),
-                Note("The widget always appears when minimized. Switch this off to keep your profile name hidden while working in other apps."));
+                Note("The widget always appears when minimized. Switch this off to hide it while other apps are in front."),
+                Gap(Check("Shrink when idle",shrinkWhenIdle,SetIdlePreference),0,6),
+                Note("After 1.5 seconds away, the outer ring shows 5h remaining and the inner ring shows the week. Hover to see both bars."));
             Page(V(floating,Aligned?null:AlignmentCard(),credit,tools,paper),ButtonFor("Run checks",Reload,"\uE9D9"));
         }
         void OpenCredits(){
