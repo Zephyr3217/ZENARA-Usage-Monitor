@@ -127,12 +127,15 @@ namespace Paper {
                 ButtonFor("View on GitHub",OpenCredits,"\uE8A7")));
             var floating=CardOf(Txt("Floating widget",15,Main,true),
                 Gap(StartupToggle(),0,6),
-                Note("Start minimized with only the widget visible. Click it to open the manager. Auto switch stays off."),
+                Note("Start with the widget and system tray icon. Auto switch stays off. Turn this off and on to replace an older Startup shortcut with a sign-in task."),
                 Gap(Check("Show when another app is in front",floatInBackground,SetWidgetPreference),0,6),
                 Note("The widget always appears when minimized. Switch this off to hide it while other apps are in front."),
                 Gap(Check("Shrink when idle",shrinkWhenIdle,SetIdlePreference),0,6),
                 Note("After 1.5 seconds away, the outer ring shows 5h remaining and the inner ring shows the week. Hover to see both bars."));
-            Page(V(floating,Aligned?null:AlignmentCard(),credit,tools,paper),ButtonFor("Run checks",Reload,"\uE9D9"));
+            var traySettings=CardOf(Row("System tray",
+                "Close or minimize to keep the widget visible. Click the tray icon to reopen ZENARA. Right-click for more options.",
+                ButtonFor("Exit ZENARA",ExitZenara,"\uE7E8")));
+            Page(V(floating,traySettings,Aligned?null:AlignmentCard(),credit,tools,paper),ButtonFor("Run checks",Reload,"\uE9D9"));
         }
         void OpenCredits(){
             try { Process.Start(new ProcessStartInfo("https://github.com/Cazorlas/Paper.Codex-switcher") {UseShellExecute=true}); }

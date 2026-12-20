@@ -69,8 +69,8 @@ namespace Paper {
                         foreach(var other in Process.GetProcessesByName(proc.ProcessName)) using(other) {
                             var hwnd=FindManagerWindow(other);
                             if(hwnd==IntPtr.Zero || other.Id==proc.Id || other.SessionId!=proc.SessionId)continue;
-                            if(IsIconic(hwnd)) ShowWindow(hwnd,9);
-                            SetForegroundWindow(hwnd);
+                            AllowSetForegroundWindow(other.Id);
+                            if(openMessage!=0)PostMessage(hwnd,openMessage,IntPtr.Zero,IntPtr.Zero);
                             break;
                         }
                     return;
@@ -80,11 +80,10 @@ namespace Paper {
                     using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml"))
                         app.Resources=(ResourceDictionary)XamlReader.Load(stream);
                     var manager=new Manager();
-                    if(minimized) {
-                        manager.ShowActivated=false;
-                        manager.WindowState=WindowState.Minimized;
-                    }
-                    app.Run(manager);
+                    app.MainWindow=manager;
+                    app.SessionEnding+=(s,e)=>manager.endingSession=true;
+                    app.Startup+=(s,e)=>manager.StartManager(minimized);
+                    app.Run();
                 } catch(Exception ex) {
                     MessageBox.Show("ZENARA could not open the manager (" + ex.GetType().Name + ").", TitleText);
                 }
@@ -119,17 +118,14 @@ namespace Paper {
             compact=Width<1020;
             Draw();
             SetupWidget();
-            Loaded+=async (s,e)=>{
-                // Show the widget while the initial account list is loading at sign-in.
-                if(WindowState==WindowState.Minimized)UpdateWidgetVisibility();
-                initialized=true;
-                await Refresh(false);
-                if(closing)return;
-                UpdateWidgetVisibility();
-                clock.Start();
-            };
+            Loaded+=(s,e)=>UpdateWidgetVisibility();
             SizeChanged+=(s,e)=>{ if(compact!=(ActualWidth<1020)){compact=ActualWidth<1020;DrawNav();} };
             StateChanged+=(s,e)=>{
+                if(WindowState==WindowState.Minimized && tray!=null){
+                    Dispatcher.BeginInvoke(new Action(()=>{
+                        if(!closing && IsVisible && WindowState==WindowState.Minimized)Park(true);
+                    }));
+                }
                 UpdateWidgetVisibility();
                 all.Margin=WindowState==WindowState.Maximized ? new Thickness(7) : new Thickness(0);
                 maxIcon.Text=WindowState==WindowState.Maximized ? "\uE923" : "\uE922";
@@ -142,12 +138,17 @@ namespace Paper {
             clock.Interval=TimeSpan.FromSeconds(1);
             clock.Tick+=(s,e)=>Tick();
             Closing+=(s,e)=>{
-                if(closing) return;
-                if(mutating){e.Cancel=true;Notice("Please wait for this action to finish before closing.",true);return;}
-                if(watching && !Dialog("Stop monitoring?","Closing the manager stops automatic checks. Minimize it to keep monitoring.","Stop and close")) {e.Cancel=true;return;}
+                if(closing)return;
+                if(!endingSession && !exitRequested && tray!=null){
+                    e.Cancel=true;
+                    Dispatcher.BeginInvoke(new Action(()=>Park(true)));
+                    return;
+                }
+                if(!endingSession && !exitRequested && !ConfirmExit()){e.Cancel=true;return;}
                 closing=true;clock.Stop();focusDelay.Stop();watching=false;
                 if(widget!=null)widget.Close();
             };
+            Closed+=(s,e)=>DisposeTray();
         }
 
         TextBlock maxIcon;
@@ -191,7 +192,7 @@ namespace Paper {
             };
             var min=IconButton("Minimize","\uE921",()=>SystemCommands.MinimizeWindow(this));
             var max=IconButton("Maximize or restore","\uE922",()=>{if(WindowState==WindowState.Maximized)SystemCommands.RestoreWindow(this);else SystemCommands.MaximizeWindow(this);});
-            var close=IconButton("Close","\uE8BB",Close);
+            var close=IconButton("Close to tray and keep widget visible","\uE8BB",Close);
             var buttons=Cell(bar,H(min,max,close),2);
             buttons.HorizontalAlignment=HorizontalAlignment.Right;buttons.VerticalAlignment=VerticalAlignment.Top;
             WindowChrome.SetIsHitTestVisibleInChrome(buttons,true);

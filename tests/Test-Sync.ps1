@@ -1,6 +1,6 @@
 # Run with Windows PowerShell 5.1 in STA mode after building manager/build.ps1.
 # This creates fake workspaces, never starts Paper and never uses the operator's data.
-param([switch]$RenderExamples,[switch]$RenderDial,[switch]$CheckWidgetWindow)
+param([switch]$RenderExamples,[switch]$RenderDial,[switch]$CheckWidgetWindow,[switch]$CheckTray)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('zenara-test-' + [guid]::NewGuid().ToString('N'))
@@ -235,6 +235,75 @@ try {
     }
     $null=[Runtime.InteropServices.Marshal]::ReleaseComObject($link)
     $null=[Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+
+    # Inspect an unregistered task definition. Never modify the user's scheduled tasks.
+    $tasks=New-Object -ComObject Schedule.Service
+    $tasks.Connect()
+    $definition=$tasks.NewTask(0)
+    $taskType=$asm.GetType('Paper.SignInTask')
+    $taskType.GetMethod('Configure',$flags).Invoke($null,@($definition))
+    $owns=$taskType.GetMethod('Owns',$flags)
+    Confirm-Condition ($owns.Invoke($null,@($definition))) 'current-user sign-in definition recognized'
+    Confirm-Condition ($definition.Principal.RunLevel -eq 0 -and $definition.Principal.LogonType -eq 3 -and
+        $definition.Triggers.Item(1).Type -eq 9 -and $definition.Triggers.Item(1).Delay -eq 'PT5S' -and
+        $definition.Actions.Item(1).Path -eq $asm.Location -and $definition.Actions.Item(1).Arguments -ceq '--start-minimized') 'interactive sign-in triggers widget mode with standard permissions'
+    Confirm-Condition (-not $definition.Settings.Hidden -and -not $definition.Settings.DisallowStartIfOnBatteries -and
+        -not $definition.Settings.StopIfGoingOnBatteries -and $definition.Settings.ExecutionTimeLimit -eq 'PT0S') 'visible sign-in task keeps running on battery'
+    $definition.Actions.Item(1).Arguments=''
+    Confirm-Condition (-not $owns.Invoke($null,@($definition))) 'unrelated task kept intact'
+    $null=[Runtime.InteropServices.Marshal]::ReleaseComObject($definition)
+    $null=[Runtime.InteropServices.Marshal]::ReleaseComObject($tasks)
+
+    if($CheckTray){
+        # This isolated manager never starts the backend or the app's periodic clock.
+        $app.ShutdownMode=[Windows.ShutdownMode]::OnExplicitShutdown
+        # The invisible test manager intentionally never takes focus. Disable background
+        # floating so only an explicit close/minimize can start the widget in this test.
+        $type.GetField('floatInBackground',$guard).SetValue($manager,$false)
+        $manager.ShowActivated=$false
+        $manager.ShowInTaskbar=$false
+        $manager.Opacity=0
+        $manager.IsHitTestVisible=$false
+        $demoWidget=[Activator]::CreateInstance($widgetType,(,[Action]{}))
+        $demoWidget.Opacity=0
+        $demoWidget.IsHitTestVisible=$false
+        $type.GetField('widget',$guard).SetValue($manager,$demoWidget)
+        $type.GetField('watching',$guard).SetValue($manager,$true)
+        $null=[Windows.Interop.WindowInteropHelper]::new($manager).EnsureHandle()
+        function Flush-Events {
+            $null=$app.Dispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        }
+        try{
+            Invoke-ManagerMethod SetupTray
+            Confirm-Condition ((Get-ManagerValue tray).Visible) 'tray icon registered'
+            Invoke-ManagerMethod Park @($true)
+            Flush-Events
+            Confirm-Condition (-not $manager.IsVisible -and $demoWidget.IsVisible) 'sign-in shows the widget without the main window'
+            $modeField=$type.GetField('mode',$guard)
+            $modeField.SetValue($manager,[Enum]::Parse($modeField.FieldType,'Manager'))
+            $demoWidget.Hide()
+            $manager.Show()
+            Flush-Events
+            Confirm-Condition ($manager.IsVisible -and -not $demoWidget.IsVisible) 'manager can open without a second floating window'
+            $manager.Close()
+            Flush-Events
+            Confirm-Condition (-not $manager.IsVisible -and $demoWidget.IsVisible -and (Get-ManagerValue watching) -and
+                (Get-ManagerValue mode).ToString() -eq 'Widget' -and -not (Get-ManagerValue closing)) 'X keeps the widget and monitor running'
+            $menu=Get-ManagerValue trayMenu
+            $menu.Items[2].PerformClick()
+            Flush-Events
+            Confirm-Condition (-not $demoWidget.IsVisible -and -not $manager.IsVisible) 'tray menu can hide the widget'
+            $menu.Items[1].PerformClick()
+            Flush-Events
+            Confirm-Condition ($demoWidget.IsVisible -and -not $manager.IsVisible) 'tray menu can bring just the widget back'
+            $type.GetField('watching',$guard).SetValue($manager,$false)
+            $menu.Items[4].PerformClick()
+            Flush-Events
+            Confirm-Condition ((Get-ManagerValue closing) -and -not (Get-ManagerValue tray) -and -not $demoWidget.IsVisible) 'Exit disposes tray icon and widget'
+        } finally {
+            Invoke-ManagerMethod DisposeTray
+        }
+    }
 } finally {
     $env:CODEX_HOME=$oldCodex
     $env:PAPER_CODEX_SWITCH_HOME=$oldPaper

@@ -22,11 +22,12 @@ namespace Paper {
                 if(countdown!=null)countdown.Text=now>=nextCheck?"Checking…":"Next check in "+Math.Ceiling((nextCheck-now).TotalSeconds)+"s";
                 if(!busy && !polling && now>=nextCheck)RunCheck(false);
             }
-            if(!focusDelay.IsEnabled && !IsActive && (widget==null || !widget.IsVisible) && floatInBackground)
+            if(mode==DisplayMode.Tray)return;
+            if(!focusDelay.IsEnabled && !IsActive && (widget==null || !widget.IsVisible) && (floatInBackground || mode==DisplayMode.Widget))
                 UpdateWidgetVisibility();
             bool floated=widget!=null && widget.IsVisible;
             if(floated && !busy && now>=nextWidgetCheck)CheckWidget();
-            if(WindowState==WindowState.Minimized)return;
+            if(mode==DisplayMode.Widget || WindowState==WindowState.Minimized)return;
             if(live && !busy && !polling && now>=nextUsage && (page==Accounts||page==Usage)){
                 nextUsage=now.AddMinutes(1);
                 Reload();
@@ -64,7 +65,7 @@ namespace Paper {
                 CardOf(Txt("Switching rules",16,Main,true),
                     Gap(Note("When 5-hour or weekly usage reaches the threshold, Paper looks for an account with at least the chosen margin of extra headroom."),0,6),
                     Gap(settings,0,16),Gap(Rule(),0,18,0,13),options),
-                Note("Minimize the manager to keep checking. Closing it stops the monitor. A switch affects new sessions and can restart the Codex app server.")),controls);
+                Note("Checks continue in the system tray. Use Stop or Exit ZENARA to end monitoring. A switch affects new sessions and can restart the Codex app server.")),controls);
         }
         TextBox DayInput(){
             var t=Input(days,56);t.MaxLength=4;t.TextChanged+=(s,e)=>days=t.Text.Trim();return t;

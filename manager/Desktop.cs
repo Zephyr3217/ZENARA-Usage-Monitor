@@ -95,8 +95,12 @@ namespace Paper {
             };
         }
         void UpdateWidgetVisibility() {
-            if(closing || !IsLoaded)return;
-            bool minimized=WindowState==WindowState.Minimized;
+            if(closing || (mode==DisplayMode.Manager && !IsLoaded))return;
+            if(mode==DisplayMode.Tray){
+                if(widget!=null && widget.IsVisible)widget.Hide();
+                return;
+            }
+            bool minimized=mode==DisplayMode.Widget || WindowState==WindowState.Minimized;
             if(!minimized)restoreTo=WindowState;
             bool ownDialog=!minimized && !IsActive && floatInBackground && OwnDialogInFront();
             if(!WantsWidget(minimized,floatInBackground,IsActive,ownDialog)) {
@@ -114,8 +118,11 @@ namespace Paper {
             if(initialized && !busy && DateTime.Now>=nextWidgetCheck)CheckWidget();
         }
         void RestoreManager() {
-            if(closing)return;
+            if(closing || !IsEnabled)return;
+            mode=DisplayMode.Manager;
+            if(widget!=null && widget.IsVisible)widget.Hide();
             if(WindowState==WindowState.Minimized)WindowState=restoreTo;
+            if(!IsVisible)Show();
             Activate();
             SetForegroundWindow(new WindowInteropHelper(this).Handle);
         }

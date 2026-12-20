@@ -26,7 +26,7 @@ Push-Location -LiteralPath $source
 try { & (Join-Path $source 'build.ps1') }finally{ Pop-Location }
 if ($CheckOnly) { Write-Host 'Build passed. No installation changes made.';return }
 if (Get-Process -Name 'ZenaraUsageMonitor' -ErrorAction SilentlyContinue) {
-    throw 'Close ZENARA Usage Monitor and run setup again.'
+    throw 'Right-click the ZENARA tray icon and choose Exit ZENARA, then run setup again. On older versions, close the manager.'
 }
 $null=[IO.Directory]::CreateDirectory($destination)
 foreach ($file in 'Zenara.ico','ZenaraUsageMonitor.exe') {
