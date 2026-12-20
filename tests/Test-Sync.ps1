@@ -121,6 +121,34 @@ try {
     Confirm-Condition (-not $testVisibility.Invoke($null,@($false,$true,$false,$true))) 'dialog does not trigger the widget'
     Confirm-Condition (-not $testVisibility.Invoke($null,@($false,$false,$false,$false))) 'minimize-only preference'
     Confirm-Condition ($testVisibility.Invoke($null,@($true,$false,$false,$false))) 'minimizing always shows the widget'
+
+    # Exercise the actual Windows shortcut writer in a temporary folder, never shell:startup.
+    $startup=$asm.GetType('Paper.StartupShortcut')
+    $flags=[Reflection.BindingFlags]'Static,NonPublic'
+    $read=$startup.GetMethod('Enabled',$flags)
+    $set=$startup.GetMethod('SetEnabled',$flags)
+    $path=[IO.Path]::Combine($scratch,'Test Startup\ZENARA Usage Monitor.lnk')
+    Confirm-Condition (-not $read.Invoke($null,@($path))) 'startup is opt-in'
+    $set.Invoke($null,@($path,$true))
+    $set.Invoke($null,@($path,$true))
+    Confirm-Condition ($read.Invoke($null,@($path))) 'startup persists without duplicate shortcuts'
+    $shell=New-Object -ComObject WScript.Shell
+    $link=$shell.CreateShortcut($path)
+    Confirm-Condition ($link.TargetPath -eq $asm.Location -and $link.Arguments -ceq '--start-minimized' -and
+        $link.WindowStyle -eq 7) 'startup targets this build minimized without activation'
+    $set.Invoke($null,@($path,$false))
+    $set.Invoke($null,@($path,$false))
+    Confirm-Condition (-not (Test-Path -LiteralPath $path)) 'turning off removes the startup shortcut'
+    $link.Arguments=''
+    $link.Save()
+    $before=(Get-FileHash -LiteralPath $path).Hash
+    foreach($value in $true,$false) {
+        $blocked=$false
+        try { $set.Invoke($null,@($path,$value)) } catch { $blocked=$_.Exception.GetBaseException() -is [IO.IOException] }
+        Confirm-Condition ($blocked -and (Get-FileHash -LiteralPath $path).Hash -eq $before) "different launch mode protected when setting startup to $value"
+    }
+    $null=[Runtime.InteropServices.Marshal]::ReleaseComObject($link)
+    $null=[Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
 } finally {
     $env:CODEX_HOME=$oldCodex
     $env:PAPER_CODEX_SWITCH_HOME=$oldPaper

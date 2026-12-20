@@ -22,7 +22,9 @@ using Map = System.Collections.Generic.Dictionary<string, object>;
 [assembly: AssemblyDescription("ZENARA Usage Monitor")]
 namespace Paper {
     static class Program {
-        [STAThread] public static void Main() { Manager.RunManager(); }
+        [STAThread] public static void Main(string[] args) {
+            Manager.RunManager(args.Contains(StartupShortcut.Argument,StringComparer.OrdinalIgnoreCase));
+        }
     }
     public partial class Manager : Window {
         const string TitleText="ZENARA Usage Monitor";
@@ -57,10 +59,12 @@ namespace Paper {
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
 
-        public static void RunManager() {
+        public static void RunManager(bool minimized=false) {
             bool first;
             using(var mutex=new Mutex(true,@"Local\PaperCodexSwitcher.WindowsManager",out first)) {
                 if(!first) {
+                    // A delayed sign-in launch must leave an existing window alone.
+                    if(minimized)return;
                     using(var proc=Process.GetCurrentProcess())
                         foreach(var other in Process.GetProcessesByName(proc.ProcessName)) using(other) {
                             var hwnd=FindManagerWindow(other);
@@ -75,7 +79,12 @@ namespace Paper {
                 try {
                     using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml"))
                         app.Resources=(ResourceDictionary)XamlReader.Load(stream);
-                    app.Run(new Manager());
+                    var manager=new Manager();
+                    if(minimized) {
+                        manager.ShowActivated=false;
+                        manager.WindowState=WindowState.Minimized;
+                    }
+                    app.Run(manager);
                 } catch(Exception ex) {
                     MessageBox.Show("ZENARA could not open the manager (" + ex.GetType().Name + ").", TitleText);
                 }
@@ -110,7 +119,15 @@ namespace Paper {
             compact=Width<1020;
             Draw();
             SetupWidget();
-            Loaded+=async (s,e)=>{initialized=true;await Refresh(false);UpdateWidgetVisibility();clock.Start();};
+            Loaded+=async (s,e)=>{
+                // Show the widget while the initial account list is loading at sign-in.
+                if(WindowState==WindowState.Minimized)UpdateWidgetVisibility();
+                initialized=true;
+                await Refresh(false);
+                if(closing)return;
+                UpdateWidgetVisibility();
+                clock.Start();
+            };
             SizeChanged+=(s,e)=>{ if(compact!=(ActualWidth<1020)){compact=ActualWidth<1020;DrawNav();} };
             StateChanged+=(s,e)=>{
                 UpdateWidgetVisibility();

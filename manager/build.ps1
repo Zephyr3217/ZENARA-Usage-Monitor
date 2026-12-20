@@ -65,7 +65,7 @@ for($i=0; $i -lt $sizes.Count; $i++) {
 }
 foreach($b in $images) { $writer.Write([byte[]]$b) }
 $writer.Dispose()
-$refs = @("WPF\PresentationCore","WPF\PresentationFramework","WPF\WindowsBase","System.Xaml","System.Web.Extensions","System.Windows.Forms","System.Drawing","System.Core","System") | ForEach-Object { "/reference:$fw\$_.dll" }
+$refs = @("WPF\PresentationCore","WPF\PresentationFramework","WPF\WindowsBase","System.Xaml","System.Web.Extensions","System.Windows.Forms","System.Drawing","Microsoft.CSharp","System.Core","System") | ForEach-Object { "/reference:$fw\$_.dll" }
 & "$fw\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:Zenara.ico /win32manifest:app.manifest /resource:Theme.xaml,Theme.xaml /out:ZenaraUsageMonitor.exe @refs *.cs
 if($LASTEXITCODE) { throw "Manager build failed." }
 } finally { Pop-Location }

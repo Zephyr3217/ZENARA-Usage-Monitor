@@ -85,7 +85,7 @@ namespace Paper {
             };
         }
         void UpdateWidgetVisibility() {
-            if(closing)return;
+            if(closing || !IsLoaded)return;
             bool minimized=WindowState==WindowState.Minimized;
             if(!minimized)restoreTo=WindowState;
             bool ownDialog=!minimized && !IsActive && floatInBackground && OwnDialogInFront();
